@@ -3,7 +3,7 @@
 import sys, textwrap
 from pathlib import Path
 sys.path.append( str(Path(__file__).resolve().parents[1] / "src") )
-import gen_top_ENM, gen_top_Go, json_to_top, map_to_cg, map_traj
+import gen_top_ENM, gen_top_Go, json_to_top, map_to_cg, map_traj, ssna
 import wat_to_polar, setup_lmp, setup_gmx, gen_lmp_input, gen_gmx_input
 import setup_gns, gen_gns_input
 import mod_ion
@@ -19,8 +19,10 @@ def get_option():
     map2cg    : map AA configuration to CG (only PDB format)
     maptraj   : map AA MD trajectory to CG (MDAnalysis module is required)
     modion    : adjust NaCl salt concentration in CG configuration
-    ENM       : generate top file of protein with elastic network
+    ENM       : generate top file of protein and nucleic acids with the
+                elastic network model
     Go        : generate top file of protein with Go model
+    ssna      : generate top file of single stranded nucleci acids
     wat2polar : convert SPICA CG water to pSPICA polar CG water
     setup_lmp : generate input files to run CG-MD with LAMMPS
     setup_gmx : generate input files to run CG-MD with GROMACS
@@ -37,19 +39,29 @@ def get_option():
 def main():
     ap        = get_option()
     args, sub = ap.parse_known_args()
-    if args.tool_name == "ENM":
+    atnl = args.tool_name.lower()
+    if atnl == "enm":
         args    = gen_top_ENM.get_option_script(sub)
         cgpdb   = args.cgpdb
         outfile = args.output
         kENM    = args.kENM
         MAXdr   = args.maxr
+        MAXdbbr = args.maxbbr
         pspica  = args.pspica
         v1      = args.v1
         dssp    = args.dssp
         aapdb   = args.aapdb
-        gen     = gen_top_ENM.gen_top_ENM(cgpdb, outfile, kENM, MAXdr, pspica, v1, dssp, aapdb)
+        gen     = gen_top_ENM.gen_top_ENM(cgpdb, outfile, kENM, MAXdr, MAXdbbr, pspica, v1, dssp, aapdb)
         gen.run()
-    elif args.tool_name == "Go":
+    elif atnl == "ssna":
+        args    = ssna.get_option_script(sub)
+        cgpdb   = args.cgpdb
+        outfile = args.output
+        rna     = args.rna
+        pspica  = args.pspica
+        gen     = ssna.ssna(cgpdb, outfile, rna, pspica)
+        gen.run()
+    elif atnl == "go":
         args    = gen_top_Go.get_option_script(sub)
         cgpdb   = args.cgpdb
         outfile = args.output
@@ -61,7 +73,7 @@ def main():
         aapdb   = args.aapdb
         gen     = gen_top_Go.gen_top_Go(cgpdb, outfile, eps, MAXdr, pspica, v1, dssp, aapdb)
         gen.run()
-    elif args.tool_name == "json2top":
+    elif atnl == "json2top":
         args   = json_to_top.get_option_script(sub)
         res    = args.resname
         top    = f"{res}.top"
@@ -71,7 +83,7 @@ def main():
         da     = args.dupang
         jt     = json_to_top.json_to_top(jfile, pspica, onec, da)
         jt.run(res, top)
-    elif args.tool_name == "map2cg":
+    elif atnl == "map2cg":
         args     = map_to_cg.get_option_script(sub)
         infile   = args.input
         outfile  = args.output
@@ -80,7 +92,7 @@ def main():
         verbose  = args.verbose
         mapCG    = map_to_cg.map_to_cg(infile, outfile, jsonfile, nodelwat, verbose)
         mapCG.run()
-    elif args.tool_name == "maptraj":
+    elif atnl == "maptraj":
         args     = map_traj.get_option_script(sub)
         inPDB    = args.inputAAPDB
         inTRAJ   = args.inputAATRAJ
@@ -92,13 +104,13 @@ def main():
         last     = args.last
         mt       = map_traj.map_traj(inPDB, inTRAJ, outTRAJ, outPDB, jsonfile, nodelwat, beg, last)
         mt.run()
-    elif args.tool_name == "wat2polar":
+    elif atnl == "wat2polar":
         args     = wat_to_polar.get_option_script(sub)
         infile   = args.input
         outfile  = args.output
         wat2polar = wat_to_polar.wat_to_polar(infile, outfile)
         wat2polar.run()
-    elif args.tool_name == "modion":
+    elif atnl == "modion":
         args     = mod_ion.get_option_script(sub)
         infile   = args.input
         outfile  = args.output
@@ -108,16 +120,16 @@ def main():
         verbose  = args.verbose
         modion   = mod_ion.mod_ion(infile, outfile, conc, soluq, pspica, verbose)
         modion.run()
-    elif args.tool_name == "setup_lmp":
+    elif atnl == "setup_lmp":
         args = setup_lmp.get_option_script(sub)
         setup_lmp.run(args)
-    elif args.tool_name == "setup_gmx":
+    elif atnl == "setup_gmx":
         args = setup_gmx.get_option_script(sub)
         setup_gmx.run(args)
-    elif args.tool_name == "setup_gns":
+    elif atnl == "setup_gns":
         args = setup_gns.get_option_script(sub)
         setup_gns.run(args)
-    elif args.tool_name == "gen_lmpin":
+    elif atnl == "gen_lmpin":
         args = gen_lmp_input.get_option_script(sub)
         datafile = args.data
         parmfile = args.parm
@@ -127,7 +139,7 @@ def main():
         pspica = args.pspica
         gen_lmpin = gen_lmp_input.gen_lmp_inp(datafile, parmfile, outfile, temp, press, pspica)
         gen_lmpin.run()
-    elif args.tool_name == "gen_gmxin":
+    elif atnl == "gen_gmxin":
         args = gen_gmx_input.get_option_script(sub)
         conf = args.pdb
         ndxf = args.ndx
@@ -138,7 +150,7 @@ def main():
         em = args.em
         gen_gmxin = gen_gmx_input.gen_gmx_inp(conf, ndxf, outf, temp, press, pspica, em)
         gen_gmxin.run()
-    elif args.tool_name == "gen_gnsin":
+    elif atnl == "gen_gnsin":
         args = gen_gns_input.get_option_script(sub)
         gen_gns_input.run(args)
     else:

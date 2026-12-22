@@ -181,6 +181,20 @@ prot_list = ["GLY", "ALA", "VAL", "LEU", "ILE", "PRO", "MET", "PHE", "TRP",
              "SERP", "DCYS", "DLYS", "DARG"
             ]
 na_list   = ["ADE", "GUA", "CYT", "THY", "URA"]
+
+aa_resname_normalization = {
+	"DA": "ADE",
+	"DC": "CYT",
+	"DG": "GUA",
+	"DT": "THY",
+	"DU": "URA",
+	"A": "ADE",
+	"C": "CYT",
+	"G": "GUA",
+	"U": "URA",
+	# TODO: Inosine
+}
+
 ### END OF SIDECHAIN HASH 
 ### BACKBONE MAPPING FOR GENERAL AND ALANINE
 GBB = ["CA"]
@@ -250,25 +264,43 @@ def make_domain(pdb_list,domain_list):
 def read_pdb(infile):
     pdb_list = []
     cryst    = []
-    ters     = []
+    ters     = set()
+    modres = {}
     natom    = 0
+    encountered_model = False
     try:
         f = open(infile,"r")
     except:
         sys.exit("ERROR: FILE",infile,"IS NOT FOUND")
+    pline = None
     line = f.readline()
     while line:
         recname = line[0:6].strip()
         if recname == "CRYST1":
             cryst.append(line.strip())
-        elif recname == "ATOM":
+        elif recname == "MODRES":
+            modres[int(line[18:22])] = (line[12:15], line[24:27])
+        elif recname == "ATOM" or recname == "HETATM":
+            resid   = line[22:27]
+            nresid = int(resid)
+
+            resname = line[17:21]
+
+            if recname == "HETATM":
+                if nresid in modres:
+                    rmod, rstd = modres[nresid]
+                    print(f"NON-STANDARD RESIDUE: {rmod} -> {rstd}")
+                    assert(resname.strip() == rmod.strip())
+                    resname = rstd
+                else:
+                    line = f.readline()
+                    continue
+
             natom += 1
             index   = line[6:11]
             atmname = line[12:16]
             indicat = line[16:17]
-            resname = line[17:21]
             chainid = line[21:22]
-            resid   = line[22:27]
             code    = " "
             #resid   = line[22:26]
             #code    = line[26:27]
@@ -282,7 +314,13 @@ def read_pdb(infile):
             #charge = line[78:80]
             pdb_list.append([recname,index,atmname,indicat,resname,chainid,resid,code,posX,posY,posZ,occup,Tfact,segid,elesym])
         elif recname == "TER":
-            ters.append(resid)
+            resid   = int(pline[22:27])
+            ters.add(resid)
+        elif recname == "MODEL":
+            if encountered_model:
+                break
+            encountered_model = True
+        pline = line
         line = f.readline()
     f.close()
     return natom, pdb_list, cryst, ters
@@ -397,6 +435,9 @@ class map_to_cg:
                     elif aatypes in [RB2]:
                         #print (f"LOG: CHECK IF RESIDUE {bad_res} IS DNA OR NOT")
                         return np.zeros(3), "UNK"
+                    # Fix ILE to support both CHARMM-GUI and PDB naming conventions
+                    elif aa_domain[RESNAME][0] == "ILE" and aatype == "CD":
+                        mass, com = self._weight_pos(aa_domain, "CD1", mass, com)
                     else:
                         sys.exit(f"ERROR: {aa_domain[RESNAME][0]} ATOM {aatypes} IS MISSING ON MOLECULE {bad_res}")
         com /= mass
@@ -420,10 +461,22 @@ class map_to_cg:
         else:
             return "ABB"
 
-    def _bead_numbering(self, bead_name, idx):
+    def _bead_numbering(self, resname, bead_name, idx):
+        if resname == "ADE" and idx <= 3:
+            return ["AD1", "AD2", "AD3", "AD4"][idx]
+        if resname == "GUA" and idx <= 3:
+            return ["GU1", "GU2", "GU3", "GU4"][idx]
+        if resname == "CYT" and idx <= 2:
+            return ["CY1", "CY2", "CY3"][idx]
+        if resname == "THY" and idx <= 2:
+            return ["TH1", "TH2", "TH3"][idx]
+        if resname == "URA" and idx <= 2:
+            return ["UR1", "UR2", "UR3"][idx]
+
         bead_name = bead_name.strip()[:2]
         bead_name = "%s%d" % (bead_name, idx+1)
         return bead_name
+
 
     def _warn_TYPE(self, TYPE):
         print(f"WARNING: RESIDUE {TYPE} IS NOT DEFINED in RESMAP.")
@@ -441,6 +494,7 @@ class map_to_cg:
 
     def prot_map(self, aa_domain):
         TYPE = aa_domain[RESNAME][0]
+        TYPE = aa_resname_normalization.get(TYPE, TYPE)
         if TYPE != "ALA" :
             # CREATE A NEW DOMAIN FOR THIS RESIDUE BACKBONE
             # AND STORE THE COM OF THE BACKBONE ATOMS
@@ -457,7 +511,7 @@ class map_to_cg:
                         com, bead_name  = self._com(aa_domain, res)
                         # CHECK TO SEE IF WE HAVE MULTIPLE BEAD AND NEED TO ADD INDEX TO SIDECHAIN BEAD NAME
                         if len(res_map[TYPE]) > 1:
-                            bead_name = self._bead_numbering(bead_name, idx)
+                            bead_name = self._bead_numbering(TYPE, bead_name, idx)
                         self._set_cg_domain(aa_domain, TYPE, bead_name, com)
                 else:
                     self._warn_TYPE(TYPE)
@@ -468,6 +522,7 @@ class map_to_cg:
 
     def na_map(self, aa_domain):
         TYPE = aa_domain[RESNAME][0]
+        TYPE = aa_resname_normalization.get(TYPE, TYPE)
         com, ret  = self._com(aa_domain, PB)
         if ret != "UNK":
             bead_name = "PB"
@@ -490,13 +545,14 @@ class map_to_cg:
         if TYPE in res_map: 
             for idx, res in enumerate(res_map[TYPE]):
                 com, bead_name  = self._com(aa_domain, res)
-                bead_name = self._bead_numbering(bead_name, idx)
+                bead_name = self._bead_numbering(TYPE, bead_name, idx)
                 self._set_cg_domain(aa_domain, TYPE, bead_name, com)
         else:
             self._warn_TYPE(TYPE)
     
     def mol_map(self, aa_domain):
         TYPE = aa_domain[RESNAME][0]
+        TYPE = aa_resname_normalization.get(TYPE, TYPE)
         if TYPE in self.res_map_j: 
             for idx, res in enumerate(self.res_map_j[TYPE]):
                 com, ret  = self._com(aa_domain, res, True)
@@ -527,6 +583,7 @@ class map_to_cg:
         for i in range(self.nres):
             aa_domain = self.domain_data[i]
             TYPE = aa_domain[RESNAME][0]
+            TYPE = aa_resname_normalization.get(TYPE, TYPE)
             if self.verbose == 1:
                 print(TYPE)
             if prot_list.count(TYPE):
