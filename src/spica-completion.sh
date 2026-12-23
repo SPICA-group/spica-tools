@@ -20,6 +20,8 @@ _cg_spica () {
       COMPREPLY=( `compgen -S ' ' -f -- $c; compgen -S '/' -d $c`);;
   Go  )
       COMPREPLY=( `compgen -S ' ' -f -- $c; compgen -S '/' -d $c`);;
+  ssna )
+      COMPREPLY=( `compgen -S ' ' -f -- $c; compgen -S '/' -d $c`);;
   wat2polar )
       COMPREPLY=( `compgen -S ' ' -f -- $c; compgen -S '/' -d $c`);;
   setup_lmp )

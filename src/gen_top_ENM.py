@@ -43,6 +43,7 @@ from setup_lmp import get_angle
 def get_option():
     # maximum bond length 
     MAXdr = 9.0
+    MAXdbbr = 5.0
     # force constant for elastic network model 
     kENM  = 1.195
     argparser = ArgumentParser()
@@ -53,6 +54,9 @@ def get_option():
     argparser.add_argument('-maxr', type=float,
                             default=MAXdr,
                             help='Cutoff length of ENM (default: 9.0 A).')
+    argparser.add_argument('-maxbbr', type=float,
+                            default=MAXdbbr,
+                            help='Cutoff length of backbone bonds. (default: 5.0 A).')
     argparser.add_argument('-kENM', type=float,
                             default=kENM,
                             help='Force constant for ENM (default: 1.195 kcal/A2).')
@@ -71,6 +75,7 @@ def get_option():
 def get_option_script(argv):
     # maximum bond length 
     MAXdr = 9.0
+    MAXdbbr = 5.0
     # force constant for elastic network model 
     kENM  = 1.195
     argparser = ArgumentParser(usage='ENM [-h] [-maxr MAXR] [-kENM KENM] [-pspica] [-v1] [-dssp dssp] [-aapdb aapdb] cgpdb output',
@@ -82,6 +87,9 @@ def get_option_script(argv):
     argparser.add_argument('-maxr', type=float,
                             default=MAXdr,
                             help='Cutoff length of ENM (default: 9.0 A).')
+    argparser.add_argument('-maxbbr', type=float,
+                            default=MAXdbbr,
+                            help='Cutoff length of backbone bonds. (default: 5.0 A).')
     argparser.add_argument('-kENM', type=float,
                             default=kENM,
                             help='Force constant for ENM (default: 1.195 kcal/A2).')
@@ -431,7 +439,7 @@ def read_pdb(cgpdb, pdb_list, cryst, ters):
             #charge = line[78:80]
             pdb_list.append([recname,index,atmname,indicat,resname,chainid,resid,code,posX,posY,posZ,occup,Tfact,segid,elesym])
         elif recname == "TER":
-            ters.append(float(resid))
+            ters.add(int(resid))
         line = f.readline()
     f.close()
     return natom
@@ -445,11 +453,12 @@ def open_file(outfile):
     return fout
 
 class gen_top_ENM:
-    def __init__(self, cgpdb, outfile, kENM, MAXdr, pspica, v1, dssp, aapdb):
+    def __init__(self, cgpdb, outfile, kENM, MAXdr, MAXdbbr, pspica, v1, dssp, aapdb):
         self.cgpdb  = cgpdb
         self.outfile = outfile
         self.kENM    = kENM
         self.MAXdr   = MAXdr
+        self.MAXdbbr   = MAXdbbr
         self.pspica  = pspica
         self.v1      = v1
         self.dssp    = dssp
@@ -462,11 +471,12 @@ class gen_top_ENM:
         self.name    = []
         self.resname = []
         self.resid   = []
+        self.resid_aa = []
         self.bBackbone = []
         self.bPH1TY1   = []
         self.coord     = []
         self.pdb_data  = []
-        self.ters      = []
+        self.ters      = set()
         self.structure = []
         cryst    = []
         self.natom = read_pdb(cgpdb, self.pdb_data, cryst, self.ters)
@@ -509,6 +519,7 @@ class gen_top_ENM:
                 self.bBackbone.append(1)
                 self.bPH1TY1.append(0)
                 self.nat += 1; self.nbb += 1
+
                 if tmp_resname not in ["GLY", "ALA", "ADE", "GUA", "CYT", "THY", "URA"]:
                     for j in res_map[tmp_resname]:
                         self.name.append(j)
@@ -537,6 +548,7 @@ class gen_top_ENM:
                         self.nat += 1
         tmp_resid = self.resid[0]
         j = 0
+        self.resid_aa.extend(self.resid)
         for i in range(len(self.resid)):
             if self.resid[i] != tmp_resid:
                 tmp_resid = self.resid[i]
@@ -694,6 +706,10 @@ class gen_top_ENM:
     #######################################
     # Elastic network model for Backbone
     ########################################
+
+    def _bond_dist(self, idx1, idx2):
+        return math.sqrt(sum((v1 - v2) ** 2 for v1, v2 in zip(self.coord[idx1], self.coord[idx2])))
+
     def write_ENM(self):
         ftop  = self.ftop
         MAXdr = self.MAXdr
@@ -711,10 +727,7 @@ class gen_top_ENM:
             for i2 in range(i1 + 1,nat):
                 I2 = i2 + 1
                 if self.bBackbone[i1] == 1 and self.bBackbone[i2] == 1:
-                    dx = self.coord[i1][0] - self.coord[i2][0]
-                    dy = self.coord[i1][1] - self.coord[i2][1]
-                    dz = self.coord[i1][2] - self.coord[i2][2]
-                    dr = math.sqrt(dx*dx + dy*dy + dz*dz)
+                    dr = self._bond_dist(i1, i2)
                     if dr < MAXdr and dr > MINdr and self.resid[i2] - self.resid[i1] >= 3:
                         print ("bondparam %5d %5d   %f %f # %s-%s" \
                             %(I1, I2, kENM, dr, self.name[i1], self.name[i2]), file=ftop)
@@ -731,7 +744,9 @@ class gen_top_ENM:
         for i in range(self.nbb - 1):
             if self.resid[self.bbndx[i]] > self.resid[self.bbndx[i+1]]:
                 continue
-            if self.resid[self.bbndx[i]] in self.ters:
+            if self.resid[self.bbndx[i]] != self.resid[self.bbndx[i+1]] and self.resid_aa[self.bbndx[i]] in self.ters:
+                continue
+            if self._bond_dist(self.bbndx[i], self.bbndx[i+1]) > self.MAXdbbr:
                 continue
             self.total_bonds += 1
             print ("bond %5d %5d # %s-%s" \
@@ -741,6 +756,9 @@ class gen_top_ENM:
         print ("", file=ftop)
         self.bond_index1 = bond_index1
         self.bond_index2 = bond_index2
+
+    def next_bb_bead(self, name, k):
+        return name in {"RB2", "DB2"} if k in {"DB2", "RB2"} else name == k
 
     #######################################
     # DO SIDECHAINS. SPEC_BOND ABOVE CAN BE USED 
@@ -761,16 +779,19 @@ class gen_top_ENM:
                         bndx1 = 0
                         bndx2 = 0
                         for k in j:
-                            if bndx1 == 0:
-                                tmp_ndx = bbndx_i
-                                while self.name[tmp_ndx] != k:
-                                    tmp_ndx += 1
-                                bndx1 = tmp_ndx
-                            else :
-                                tmp_ndx = bbndx_i
-                                while self.name[tmp_ndx] != k:
-                                    tmp_ndx += 1
-                                bndx2 = tmp_ndx
+                            try:
+                                if bndx1 == 0:
+                                    tmp_ndx = bbndx_i
+                                    while not self.next_bb_bead(self.name[tmp_ndx], k):
+                                        tmp_ndx += 1
+                                    bndx1 = tmp_ndx
+                                else :
+                                    tmp_ndx = bbndx_i
+                                    while not self.next_bb_bead(self.name[tmp_ndx], k):
+                                        tmp_ndx += 1
+                                    bndx2 = tmp_ndx
+                            except IndexError:
+                                raise RuntimeError("ERROR: Failed to create special bonds.")
                         print ("bond %5d %5d # %s-%s" \
                                 %(bndx1+1, bndx2+1, self.name[bndx1], self.name[bndx2]), file=ftop)
                         self.total_bonds += 1

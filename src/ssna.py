@@ -197,7 +197,7 @@ def read_pdb(cgpdb, pdb_list, cryst, ters):
             #charge = line[78:80]
             pdb_list.append([recname,index,atmname,indicat,resname,chainid,resid,code,posX,posY,posZ,occup,Tfact,segid,elesym])
         elif recname == "TER":
-            ters.append(float(resid))
+            ters.append(int(resid))
         line = f.readline()
     f.close()
     return natom
@@ -225,6 +225,7 @@ class ssna:
         self.name = []
         self.resname = []
         self.resid = []
+        self.resid_aa = []
         self.bBackbone = []
         self.bPH1TY1 = []
         self.coord = []
@@ -274,8 +275,11 @@ class ssna:
                         else :
                             self.bPH1TY1.append(1)
                         self.nat += 1
+        if not self.resid or not self.resname:
+            sys.exit("ERROR: No valid residues or atoms found")
         tmp_resid = self.resid[0]
         j = 0
+        self.resid_aa.extend(self.resid)
         for i in range(len(self.resid)):
             if self.resid[i] != tmp_resid:
                 tmp_resid = self.resid[i]
@@ -309,7 +313,7 @@ class ssna:
         for i in range(self.nbb - 1):
             if self.resid[self.bbndx[i]] > self.resid[self.bbndx[i+1]]:
                 continue
-            if self.resid[self.bbndx[i]] in self.ters:
+            if self.resid[self.bbndx[i]] != self.resid[self.bbndx[i+1]] and self.resid_aa[self.bbndx[i]] in self.ters:
                 continue
             self.total_bonds += 1
             print("bond %5d %5d # %s-%s" \
@@ -320,6 +324,8 @@ class ssna:
         self.bond_index1 = bond_index1
         self.bond_index2 = bond_index2
 
+    def next_bb_bead(self, name, k):
+        return name in {"RB2", "DB2"} if k in {"DB2", "RB2"} else name == k
 
     def write_bond_SC(self):
         ftop = self.ftop
@@ -333,18 +339,19 @@ class ssna:
                     bndx1 = 0
                     bndx2 = 0
                     for k in j:
-                        if k == "DB2" and self.rna:
-                            k = "RB2"
-                        if bndx1 == 0:
-                            tmp_ndx = bbndx_i
-                            while self.name[tmp_ndx] != k:
-                                tmp_ndx += 1
-                            bndx1 = tmp_ndx
-                        else:
-                            tmp_ndx = bbndx_i
-                            while self.name[tmp_ndx] != k:
-                                tmp_ndx += 1
-                            bndx2 = tmp_ndx
+                        try:
+                            if bndx1 == 0:
+                                tmp_ndx = bbndx_i
+                                while not self.next_bb_bead(self.name[tmp_ndx], k):
+                                    tmp_ndx += 1
+                                bndx1 = tmp_ndx
+                            else:
+                                tmp_ndx = bbndx_i
+                                while not self.next_bb_bead(self.name[tmp_ndx], k):
+                                    tmp_ndx += 1
+                                bndx2 = tmp_ndx
+                        except IndexError:
+                            raise RuntimeError("ERROR: Failed to create special bonds.")
                     print("bond %5d %5d # %s-%s" \
                         %(bndx1+1, bndx2+1, self.name[bndx1], self.name[bndx2]), file=ftop)
                     self.total_bonds += 1
